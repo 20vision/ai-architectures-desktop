@@ -11,3 +11,9 @@ links in the system browser. Download page: https://plans.ai-architectures.com/d
   release. Stable download links: `https://github.com/20vision/ai-architectures-desktop/releases/latest/download/<file>`
 - Not code-signed yet: Windows SmartScreen and macOS Gatekeeper show a warning on first start (see RELEASE_NOTES.md).
   Signing later: Apple Developer ID (+ notarization) and Azure Trusted Signing / a code-signing certificate.
+
+## Related
+
+- [AI Architectures page for this project](https://plans.ai-architectures.com/download?utm_source=github&utm_medium=probe&utm_campaign=ai-architectures-desktop)
+- [house-plans](https://github.com/20vision/house-plans): 503 concept house plans as DXF, JSON and CSV
+- [skills](https://github.com/20vision/skills): agent skills: house plans, floor plan CAD, WCAG audit
