@@ -1,9 +1,9 @@
 # AI Architectures for desktop
 
-Electron shell around the two web apps: **CAD studio** (https://plans.ai-architectures.com) and **Quick render**
+Electron shell around the two web apps: **CAD studio** (https://text-to-cad.ai) and **Quick render**
 (https://ai-architectures.com). The sites are the app, so features ship with the sites; this repo only adds the
 window, a mode menu (Ctrl/⌘+1, Ctrl/⌘+2), downloads to disk, sign-in and Stripe popups inside the app and other
-links in the system browser. Download page: https://plans.ai-architectures.com/download
+links in the system browser. Download page: https://text-to-cad.ai/download
 
 - Run: `npm install && npm start`
 - Release: bump `version` in package.json, commit, `git tag v<version> && git push --tags` → GitHub Actions builds

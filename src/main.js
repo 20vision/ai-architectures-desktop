@@ -1,5 +1,5 @@
 // AI Architectures for desktop: the two web apps in a window of their own.
-//   CAD studio    https://plans.ai-architectures.com   (draw, change by chat, 3D, renders, DXF/DWG/PDF)
+//   CAD studio    https://text-to-cad.ai              (draw, change by chat, 3D, renders, DXF/DWG/PDF)
 //   Quick render  https://ai-architectures.com          (photo or sketch in, photoreal render out)
 // The apps update themselves (they are the live sites); this shell only adds the window, a menu to switch
 // modes, downloads to disk and links to the system browser. First start asks which mode; the choice is kept.
@@ -10,16 +10,20 @@ const http = require('node:http');
 const path = require('node:path');
 
 const MODES = {
-  cad: { url: 'https://plans.ai-architectures.com/', label: 'CAD studio' },
+  cad: { url: 'https://text-to-cad.ai/', label: 'CAD studio' },
   render: { url: 'https://ai-architectures.com/', label: 'Quick render' },
 };
 // our sites and the sign-in / payment pages they open stay inside the app; everything else opens in the browser
-const INSIDE = /(^|\.)ai-architectures\.com$/;
+const INSIDE = /(^|\.)(ai-architectures\.com|text-to-cad\.ai)$/;
 const POPUPS = /^(checkout\.stripe\.com|billing\.stripe\.com|js\.stripe\.com|hooks\.stripe\.com)$/;
 // Google (and Apple) refuse to sign in inside an app's embedded browser ("This browser or app may not be secure"):
 // sign-in runs in the system browser instead (browserSignIn)
 const SIGNIN = /^(accounts\.google\.com|appleid\.apple\.com)$/;
-const LOGIN_PAGE = 'https://plans.ai-architectures.com/desktop-login';
+const LOGIN_PAGE = 'https://text-to-cad.ai/desktop-login';
+// The CAD studio has its own domain since 2026-11-29, so the shared cookie aa_session (.ai-architectures.com) does not
+// reach it. This address reads the cookie and opens the same page on text-to-cad.ai signed in (plan-chat app/sso/go).
+const CAD_HANDOVER = 'https://cad.ai-architectures.com/sso/go';
+let cadNeedsLogin = false;   // signed in while the render site was open: hand the login over at the next switch to CAD
 const STATE = () => path.join(app.getPath('userData'), 'state.json');
 
 function readState() { try { return JSON.parse(fs.readFileSync(STATE(), 'utf8')); } catch { return {}; } }
@@ -36,8 +40,8 @@ function hostOf(url) { try { return new URL(url).hostname; } catch { return ''; 
 
 // the sites' own first-visit chooser reads this cookie (plan-chat lib/mode.js): the app already asked
 function modeCookie(mode) {
-  return session.defaultSession.cookies.set({ url: 'https://ai-architectures.com/', domain: '.ai-architectures.com', path: '/', name: 'pc_mode',
-    value: mode, secure: true, sameSite: 'lax', expirationDate: Math.floor(Date.now() / 1000) + 365 * 86400 }).catch(() => {});
+  return Promise.all(['ai-architectures.com', 'text-to-cad.ai'].map((d) => session.defaultSession.cookies.set({ url: `https://${d}/`, domain: `.${d}`,
+    path: '/', name: 'pc_mode', value: mode, secure: true, sameSite: 'lax', expirationDate: Math.floor(Date.now() / 1000) + 365 * 86400 }).catch(() => {})));
 }
 
 async function load(mode) {
@@ -45,10 +49,13 @@ async function load(mode) {
   writeState({ mode });
   buildMenu(mode);
   await modeCookie(mode);
-  await win.loadURL(MODES[mode].url).catch(() => {});   // failures show offline.html (did-fail-load)
+  const handover = mode === 'cad' && cadNeedsLogin;
+  if (handover) cadNeedsLogin = false;
+  // the referrer lets a signed-out CAD studio pick up the login of the render site (plan-chat lib/aat.js)
+  await win.loadURL(handover ? CAD_HANDOVER : MODES[mode].url, mode === 'cad' ? { httpReferrer: MODES.render.url } : {}).catch(() => {});   // failures show offline.html (did-fail-load)
 }
 
-const modeOfUrl = (url) => { const h = hostOf(url); return /^(www\.)?ai-architectures\.com$/.test(h) ? 'render' : h === 'plans.ai-architectures.com' ? 'cad' : null; };
+const modeOfUrl = (url) => { const h = hostOf(url); return /^(www\.)?ai-architectures\.com$/.test(h) ? 'render' : h === 'text-to-cad.ai' ? 'cad' : null; };
 
 // The saved window place, only if it is still fully reachable: on a screen that is still connected, title bar
 // on screen, not larger than that screen. Otherwise a size that fits the primary screen, centred. (A window
@@ -172,6 +179,16 @@ async function smokeTest() {
     await settle(1500);
     const ck = await session.defaultSession.cookies.get({ name: 'aa_session' });
     out.signin.cookie = ck.length === 1 && decodeURIComponent(ck[0].value) === fake;
+    // … and the CAD studio on its own domain has the login too: at the next switch, and in place when it is open
+    const tokenSent = []; // the page drops a token the API refuses, so watch what it receives
+    win.webContents.on('did-navigate', (_e, u) => tokenSent.push(u));
+    const handedOver = async () => { for (let i = 0; i < 40; i++) { if (tokenSent.some((u) => u.startsWith('https://text-to-cad.ai/') && u.endsWith(`#aat=${fake}`))) return true; await settle(500); } return false; };
+    await load('cad');
+    out.signin.cadSwitch = await handedOver();
+    await settle(2000);
+    tokenSent.length = 0;
+    await signInWith(fake);
+    out.signin.cadInPlace = await handedOver();
     await session.defaultSession.cookies.remove('https://ai-architectures.com/', 'aa_session');
     // window controls: a real title bar (Windows / macOS: the frame is measurable; Linux CI runs Xvfb without a
     // window manager, so there only the flags are checked), a Quit item with its shortcut
@@ -184,7 +201,7 @@ async function smokeTest() {
     out.window = { closable: win.isClosable(), minimizable: win.isMinimizable(), maximizable: win.isMaximizable(), titleBar: b.height - cb.height,
       quit: quit ? (quit.accelerator || (process.platform === 'darwin' ? 'Cmd+Q (default)' : '')) : null };
     const winOk = out.window.closable && out.window.minimizable && out.window.maximizable && out.window.quit && (process.platform === 'linux' || out.window.titleBar > 0);
-    const ok = winOk && out.start && ['cad', 'render'].every((m) => out[m].text > 50 && out[m].app && !out[m].electron && !out[m].chooser) && out.signin.browser === LOGIN_PAGE && out.signin.popups === 0 && out.signin.wrongState === 404 && out.signin.rightState === 200 && out.signin.cookie;
+    const ok = winOk && out.start && ['cad', 'render'].every((m) => out[m].text > 50 && out[m].app && !out[m].electron && !out[m].chooser) && out.signin.browser === LOGIN_PAGE && out.signin.popups === 0 && out.signin.wrongState === 404 && out.signin.rightState === 200 && out.signin.cookie && out.signin.cadSwitch && out.signin.cadInPlace;
     // closing the window ends the app on Windows and Linux (macOS keeps it in the dock, as usual)
     if (process.platform === 'darwin') { out.closeQuits = 'n/a (macOS)'; finish(ok ? 0 : 1); return; }
     out.closeQuits = false;
@@ -221,8 +238,8 @@ function buildMenu(mode) {
     ] },
     { role: 'windowMenu' },
     { role: 'help', submenu: [
-      { label: 'Help & support', click: () => shell.openExternal('https://plans.ai-architectures.com/support') },
-      { label: 'Pricing', click: () => shell.openExternal('https://plans.ai-architectures.com/pricing') },
+      { label: 'Help & support', click: () => shell.openExternal('https://text-to-cad.ai/support') },
+      { label: 'Pricing', click: () => shell.openExternal('https://text-to-cad.ai/pricing') },
       { label: `Version ${app.getVersion()}`, enabled: false },
     ] },
   ];
@@ -272,7 +289,12 @@ async function signInWith(token) {
   await session.defaultSession.cookies.set({ url: 'https://ai-architectures.com/', domain: '.ai-architectures.com', path: '/', name: 'aa_session',
     value: encodeURIComponent(token), secure: true, sameSite: 'lax', expirationDate: exp || Math.floor(Date.now() / 1000) + 30 * 86400 });
   for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.close();
-  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (win.webContents.getURL().startsWith('https:')) win.webContents.reload(); }
+  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus();
+    const at = win.webContents.getURL();
+    cadNeedsLogin = modeOfUrl(at) !== 'cad';
+    if (!cadNeedsLogin) { const u = new URL(at); win.loadURL(CAD_HANDOVER + (u.pathname === '/' ? '' : u.pathname) + u.search).catch(() => {}); }
+    else if (at.startsWith('https:')) win.webContents.reload();
+  }
   return true;
 }
 

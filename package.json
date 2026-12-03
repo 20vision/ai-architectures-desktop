@@ -1,13 +1,13 @@
 {
   "name": "ai-architectures-desktop",
   "productName": "AI Architectures",
-  "version": "1.0.3",
-  "description": "AI Architectures for desktop: the CAD studio (plans.ai-architectures.com) and quick renders (ai-architectures.com) in their own window.",
+  "version": "1.0.4",
+  "description": "AI Architectures for desktop: the CAD studio (text-to-cad.ai) and quick renders (ai-architectures.com) in their own window.",
   "author": {
     "name": "20Vision GmbH",
     "email": "business@20.vision"
   },
-  "homepage": "https://plans.ai-architectures.com/download",
+  "homepage": "https://text-to-cad.ai/download",
   "license": "UNLICENSED",
   "main": "src/main.js",
   "scripts": {
